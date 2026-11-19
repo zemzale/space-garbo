@@ -176,10 +176,20 @@ run :: proc() {
 		}
 
 		surface_texture := wgpu.SurfaceGetCurrentTexture(state.surface)
-		if surface_texture.status == .Error {
-			fmt.println("we have error")
+		defer if surface_texture.texture != nil {
+			wgpu.TextureRelease(surface_texture.texture)
 		}
-		defer wgpu.TextureRelease(surface_texture.texture)
+		switch surface_texture.status {
+		case .SuccessOptimal, .SuccessSuboptimal:
+			fmt.println("we drawing")
+		case .Timeout, .Outdated, .Lost:
+			resize_window()
+			continue main_loop
+		case .Occluded:
+			continue main_loop
+		case .Error:
+			panic("we have error")
+		}
 
 		target_view := wgpu.TextureCreateView(
 			surface_texture.texture,
