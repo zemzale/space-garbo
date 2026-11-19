@@ -20,6 +20,7 @@ state: struct {
 	pipeline_layout: wgpu.PipelineLayout,
 	pipeline:        wgpu.RenderPipeline,
 	surface_format:  wgpu.TextureFormat,
+	alpha_mode:      wgpu.CompositeAlphaMode,
 }
 
 
@@ -46,70 +47,83 @@ main :: proc() {
 		&{compatibleSurface = state.surface},
 		{callback = on_adapter},
 	)
+	wgpu.AdapterRequestDevice(state.adapter, nil, {callback = on_device})
 
-	on_adapter :: proc "c" (
-		status: wgpu.RequestAdapterStatus,
-		adapter: wgpu.Adapter,
-		message: string,
-		_, _: rawptr,
-	) {
-		context = state.ctx
-		if status != .Success || adapter == nil {
-			fmt.panicf("request adapter failure: [%v] %s", status, message)
-		}
+	configure_surface()
+	configure_pipeline()
 
-		state.adapter = adapter
-		wgpu.AdapterRequestDevice(adapter, nil, {callback = on_device})
+	run()
+
+	finish()
+}
+
+on_adapter :: proc "c" (
+	status: wgpu.RequestAdapterStatus,
+	adapter: wgpu.Adapter,
+	message: string,
+	_, _: rawptr,
+) {
+	context = state.ctx
+	if status != .Success || adapter == nil {
+		fmt.panicf("request adapter failure: [%v] %s", status, message)
 	}
 
-	on_device :: proc "c" (
-		status: wgpu.RequestDeviceStatus,
-		device: wgpu.Device,
-		message: string,
-		_, _: rawptr,
-	) {
-		context = state.ctx
-		if status != .Success || device == nil {
-			fmt.panicf("request device failure: [%v] %s", status, message)
-		}
+	state.adapter = adapter
+}
 
-		state.device = device
+on_device :: proc "c" (
+	status: wgpu.RequestDeviceStatus,
+	device: wgpu.Device,
+	message: string,
+	_, _: rawptr,
+) {
+	context = state.ctx
+	if status != .Success || device == nil {
+		fmt.panicf("request device failure: [%v] %s", status, message)
+	}
+	state.device = device
+}
 
-		width, height := get_frame_buffer_size()
+configure_surface :: proc() {
+	width, height := get_frame_buffer_size()
 
-		surface_capabilities, status := wgpu.SurfaceGetCapabilities(state.surface, state.adapter)
-		if status == .Error {
-			panic("surface capabilites are impossible to get")
-		}
+	surface_capabilities, status := wgpu.SurfaceGetCapabilities(state.surface, state.adapter)
+	if status == .Error {
+		panic("surface capabilites are impossible to get")
+	}
+	defer wgpu.SurfaceCapabilitiesFreeMembers(surface_capabilities)
 
-		if surface_capabilities.formatCount == 0 {
-			panic("no formats available")
-		}
+	if surface_capabilities.formatCount == 0 || surface_capabilities.alphaModeCount == 0 {
+		panic("no formats available")
+	}
 
-		state.surface_format = surface_capabilities.formats[0]
-
-
-		state.config = wgpu.SurfaceConfiguration {
-			device      = state.device,
-			usage       = {.RenderAttachment},
-			format      = state.surface_format,
-			width       = width,
-			height      = height,
-			presentMode = .Fifo,
-			alphaMode   = .Opaque,
-		}
-
-		wgpu.SurfaceConfigure(state.surface, &state.config)
-		state.queue = wgpu.DeviceGetQueue(state.device)
+	state.surface_format = surface_capabilities.formats[0]
+	state.alpha_mode = surface_capabilities.alphaModes[0]
 
 
-		colorTarget := wgpu.ColorTargetState {
-			format    = state.surface_format,
-			blend     = &{},
-			writeMask = wgpu.ColorWriteMaskFlags_All,
-		}
+	state.config = wgpu.SurfaceConfiguration {
+		device      = state.device,
+		usage       = {.RenderAttachment},
+		format      = state.surface_format,
+		width       = width,
+		height      = height,
+		presentMode = .Fifo,
+		alphaMode   = state.alpha_mode,
+	}
 
-		shader :: `
+	wgpu.SurfaceConfigure(state.surface, &state.config)
+	state.queue = wgpu.DeviceGetQueue(state.device)
+}
+
+configure_pipeline :: proc() {
+
+	color_target := wgpu.ColorTargetState {
+		format    = state.surface_format,
+		blend     = &{},
+		writeMask = wgpu.ColorWriteMaskFlags_All,
+	}
+
+	shader :: `
         @vertex
         fn vs_main(@builtin(vertex_index) in_vertex_index: u32) -> @builtin(position) vec4f {
             var p = vec2f(0.0, 0.0);
@@ -129,43 +143,38 @@ main :: proc() {
         }`
 
 
-		shaderModule := wgpu.DeviceCreateShaderModule(
-			state.device,
-			&{nextInChain = &wgpu.ShaderSourceWGSL{sType = .ShaderSourceWGSL, code = shader}},
-		)
-		state.pipeline_layout = wgpu.DeviceCreatePipelineLayout(state.device, &{})
-		state.pipeline = wgpu.DeviceCreateRenderPipeline(
-			state.device,
-			&{
-				layout = state.pipeline_layout,
-				vertex = {
-					bufferCount = 0,
-					entryPoint = "vs_main",
-					constantCount = 0,
-					module = shaderModule,
-				},
-				primitive = {
-					topology = .TriangleList,
-					stripIndexFormat = .Undefined,
-					frontFace = .CCW,
-					cullMode = .None,
-				},
-				fragment = &{
-					targetCount = 1,
-					targets = &colorTarget,
-					module = shaderModule,
-					entryPoint = "fs_main",
-					constantCount = 0,
-				},
-				multisample = {count = 1, mask = max(u32), alphaToCoverageEnabled = false},
+	shader_module := wgpu.DeviceCreateShaderModule(
+		state.device,
+		&{nextInChain = &wgpu.ShaderSourceWGSL{sType = .ShaderSourceWGSL, code = shader}},
+	)
+	state.pipeline_layout = wgpu.DeviceCreatePipelineLayout(state.device, &{})
+	state.pipeline = wgpu.DeviceCreateRenderPipeline(
+		state.device,
+		&{
+			layout = state.pipeline_layout,
+			vertex = {
+				bufferCount = 0,
+				entryPoint = "vs_main",
+				constantCount = 0,
+				module = shader_module,
 			},
-		)
-
-
-		run()
-	}
+			primitive = {
+				topology = .TriangleList,
+				stripIndexFormat = .Undefined,
+				frontFace = .CCW,
+				cullMode = .None,
+			},
+			fragment = &{
+				targetCount = 1,
+				targets = &color_target,
+				module = shader_module,
+				entryPoint = "fs_main",
+				constantCount = 0,
+			},
+			multisample = {count = 1, mask = max(u32), alphaToCoverageEnabled = false},
+		},
+	)
 }
-
 
 run :: proc() {
 
@@ -263,8 +272,6 @@ run :: proc() {
 
 		state.color = color_change(state.color)
 	}
-
-	finish()
 }
 
 color_change :: proc(color: wgpu.Color) -> wgpu.Color {
