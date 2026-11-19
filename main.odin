@@ -280,6 +280,9 @@ finish :: proc() {
 
 resize_window :: proc() {
 	width, height := get_frame_buffer_size()
+	if width == 0 || height == 0 {
+		return
+	}
 
 	state.config = wgpu.SurfaceConfiguration {
 		device      = state.device,
