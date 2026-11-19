@@ -153,6 +153,7 @@ main :: proc() {
 	}
 }
 
+
 run :: proc() {
 
 	event: sdl3.Event
@@ -160,6 +161,11 @@ run :: proc() {
 	state.color = wgpu.Color{0.9, 0.1, 0.2, 1.0}
 
 	main_loop: for {
+		flags := sdl3.GetWindowFlags(state.window)
+		if .MINIMIZED in flags {
+			_ = sdl3.WaitEvent(nil)
+		}
+
 		for sdl3.PollEvent(&event) {
 			#partial switch event.type {
 			case .KEY_DOWN:
@@ -168,11 +174,16 @@ run :: proc() {
 				}
 			case .QUIT:
 				break main_loop
-			case .WINDOW_RESIZED:
+			case .WINDOW_PIXEL_SIZE_CHANGED:
 				resize_window()
 			case:
 				fmt.println(event.type)
 			}
+		}
+
+		flags = sdl3.GetWindowFlags(state.window)
+		if .MINIMIZED in flags {
+			continue main_loop
 		}
 
 		surface_texture := wgpu.SurfaceGetCurrentTexture(state.surface)
@@ -284,18 +295,9 @@ resize_window :: proc() {
 		return
 	}
 
-	state.config = wgpu.SurfaceConfiguration {
-		device      = state.device,
-		usage       = {.RenderAttachment},
-		format      = .BGRA8Unorm,
-		width       = width,
-		height      = height,
-		presentMode = .Fifo,
-		alphaMode   = .Opaque,
-	}
-
+	state.config.width = width
+	state.config.height = height
 	wgpu.SurfaceConfigure(state.surface, &state.config)
-	state.queue = wgpu.DeviceGetQueue(state.device)
 }
 
 get_frame_buffer_size :: proc() -> (width, height: u32) {
