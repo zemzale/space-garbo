@@ -19,6 +19,7 @@ state: struct {
 	color:           wgpu.Color,
 	pipeline_layout: wgpu.PipelineLayout,
 	pipeline:        wgpu.RenderPipeline,
+	surface_format:  wgpu.TextureFormat,
 }
 
 
@@ -76,10 +77,22 @@ main :: proc() {
 
 		width, height := get_frame_buffer_size()
 
+		surface_capabilities, status := wgpu.SurfaceGetCapabilities(state.surface, state.adapter)
+		if status == .Error {
+			panic("surface capabilites are impossible to get")
+		}
+
+		if surface_capabilities.formatCount == 0 {
+			panic("no formats available")
+		}
+
+		state.surface_format = surface_capabilities.formats[0]
+
+
 		state.config = wgpu.SurfaceConfiguration {
 			device      = state.device,
 			usage       = {.RenderAttachment},
-			format      = .BGRA8Unorm,
+			format      = state.surface_format,
 			width       = width,
 			height      = height,
 			presentMode = .Fifo,
@@ -91,7 +104,7 @@ main :: proc() {
 
 
 		colorTarget := wgpu.ColorTargetState {
-			format    = .BGRA8Unorm,
+			format    = state.surface_format,
 			blend     = &{},
 			writeMask = wgpu.ColorWriteMaskFlags_All,
 		}
