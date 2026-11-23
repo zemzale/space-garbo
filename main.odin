@@ -162,7 +162,8 @@ run :: proc() {
 
 	event: sdl3.Event
 
-	state.color = wgpu.Color{0.9, 0.1, 0.2, 1.0}
+	state.color = wgpu.Color{0.0, 0.0, 0.0, 1.0}
+	last := sdl3.GetTicksNS()
 
 	main_loop: for {
 		flags := sdl3.GetWindowFlags(state.window)
@@ -251,32 +252,25 @@ run :: proc() {
 		wgpu.QueueSubmit(state.queue, {buffer})
 		wgpu.SurfacePresent(state.surface)
 
-
-		state.color = color_change(state.color)
+		now := sdl3.GetTicksNS()
+		state.color = color_change(state.color, f64(now - last) / 1_000_000_000)
+		last = now
 	}
 }
 
-color_change :: proc(color: wgpu.Color) -> wgpu.Color {
-	out: wgpu.Color
+color_change :: proc(color: wgpu.Color, delta: f64) -> wgpu.Color {
+	out := color
 
-	if color[0] >= 1.0 {
-		out[0] = 0.0
-	} else {
-		out[0] = color[0] + 0.1
-	}
-	if color[1] >= 1.0 {
-		out[1] = 0.0
-	} else {
-		out[1] = color[1] + 0.1
-	}
-	if color[2] >= 1.0 {
-		out[2] = 0.0
-	} else {
-		out[2] = color[2] + 0.1
-	}
+	transition_time := 10.0
 
-	out[3] = color[3]
+	// The speed we have to use to reach transition_time
+	speed := (1.0 / transition_time) * delta
+	// Target color
+	target := 1.0
 
+	speed_arr := [4]f64{speed, speed, speed, 0}
+	target_arr := [4]f64{target, target, target, 0}
+	out = color + (speed_arr * target_arr)
 
 	return out
 }
