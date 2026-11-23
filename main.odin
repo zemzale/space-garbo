@@ -166,6 +166,10 @@ run :: proc() {
 	last := sdl3.GetTicksNS()
 
 	main_loop: for {
+		now := sdl3.GetTicksNS()
+		delta := f64(now - last) / 1_000_000_000
+		last = now
+
 		flags := sdl3.GetWindowFlags(state.window)
 		if .MINIMIZED in flags {
 			_ = sdl3.WaitEvent(nil)
@@ -252,9 +256,7 @@ run :: proc() {
 		wgpu.QueueSubmit(state.queue, {buffer})
 		wgpu.SurfacePresent(state.surface)
 
-		now := sdl3.GetTicksNS()
-		state.color = color_change(state.color, f64(now - last) / 1_000_000_000)
-		last = now
+		state.color = color_change(state.color, delta)
 	}
 }
 
