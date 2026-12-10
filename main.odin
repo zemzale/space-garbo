@@ -2,9 +2,34 @@ package main
 
 import "base:runtime"
 import "core:fmt"
+import "core:slice"
 import "vendor:sdl3"
 import "vendor:wgpu"
 import "vendor:wgpu/sdl3glue"
+
+
+vertex_data := []f32 {
+	// x0
+	-.5,
+	.5,
+	// x1,
+	.5,
+	-.5,
+	// x2
+	.0,
+	.5,
+
+
+	// x0
+	-0.8,
+	.8,
+	// x1,
+	.8,
+	-.5,
+	// x2
+	0,
+	0,
+}
 
 
 state: struct {
@@ -16,11 +41,12 @@ state: struct {
 	device:          wgpu.Device,
 	config:          wgpu.SurfaceConfiguration,
 	queue:           wgpu.Queue,
-	color:           wgpu.Color,
 	pipeline_layout: wgpu.PipelineLayout,
 	pipeline:        wgpu.RenderPipeline,
 	surface_format:  wgpu.TextureFormat,
 	alpha_mode:      wgpu.CompositeAlphaMode,
+	vertex_count:    u32,
+	vertex_buffer:   wgpu.Buffer,
 }
 
 
@@ -42,6 +68,7 @@ main :: proc() {
 	state.instance = wgpu.CreateInstance()
 	state.surface = sdl3glue.GetSurface(state.instance, state.window)
 
+
 	wgpu.InstanceRequestAdapter(
 		state.instance,
 		&{compatibleSurface = state.surface},
@@ -49,13 +76,16 @@ main :: proc() {
 	)
 	wgpu.AdapterRequestDevice(state.adapter, nil, {callback = on_device})
 
+	check_supported_limits()
 	configure_surface()
 	configure_pipeline()
+	create_buffers()
 
 	run()
 
 	finish()
 }
+
 
 on_adapter :: proc "c" (
 	status: wgpu.RequestAdapterStatus,
@@ -82,6 +112,21 @@ on_device :: proc "c" (
 		fmt.panicf("request device failure: [%v] %s", status, message)
 	}
 	state.device = device
+}
+
+check_supported_limits :: proc() {
+	supportedLimits, status := wgpu.AdapterGetLimits(state.adapter)
+	if status == .Error {
+		fmt.println("failed to get adapter limits")
+	}
+
+	fmt.printf("adapter.maxVertexAdapters : %d \n", supportedLimits.maxVertexAttributes)
+
+	supportedLimits, status = wgpu.DeviceGetLimits(state.device)
+	if status == .Error {
+		fmt.println("failed to get device limits")
+	}
+	fmt.printf("device.maxVertexAdapters : %d \n", supportedLimits.maxVertexAttributes)
 }
 
 configure_surface :: proc() {
@@ -135,7 +180,21 @@ configure_pipeline :: proc() {
 		&{
 			layout = state.pipeline_layout,
 			vertex = {
-				bufferCount = 0,
+				bufferCount = 1,
+				buffers = raw_data(
+					[]wgpu.VertexBufferLayout {
+						{
+							attributeCount = 1,
+							attributes = raw_data(
+								[]wgpu.VertexAttribute {
+									{shaderLocation = 0, format = .Float32x2, offset = 0},
+								},
+							),
+							arrayStride = 2 * size_of(f32),
+							stepMode = .Vertex,
+						},
+					},
+				),
 				entryPoint = "vs_main",
 				constantCount = 0,
 				module = shader_module,
@@ -159,10 +218,7 @@ configure_pipeline :: proc() {
 }
 
 run :: proc() {
-
 	event: sdl3.Event
-
-	state.color = wgpu.Color{0.0, 0.0, 0.0, 1.0}
 	last := sdl3.GetTicksNS()
 
 	main_loop: for {
@@ -226,13 +282,12 @@ run :: proc() {
 		)
 		defer wgpu.TextureViewRelease(target_view)
 
-
 		color_attachent := wgpu.RenderPassColorAttachment {
 			view       = target_view,
 			loadOp     = .Clear,
 			storeOp    = .Store,
 			depthSlice = wgpu.DEPTH_SLICE_UNDEFINED,
-			clearValue = state.color,
+			clearValue = [4]f64{0.4, 0.4, 1.0, 1.0},
 		}
 
 		encoder := wgpu.DeviceCreateCommandEncoder(state.device, nil)
@@ -243,11 +298,15 @@ run :: proc() {
 			&{colorAttachments = &color_attachent, colorAttachmentCount = 1},
 		)
 		defer wgpu.RenderPassEncoderRelease(render_pass)
-
-
 		wgpu.RenderPassEncoderSetPipeline(render_pass, state.pipeline)
-		wgpu.RenderPassEncoderDraw(render_pass, 3, 1, 0, 0)
-
+		wgpu.RenderPassEncoderSetVertexBuffer(
+			render_pass,
+			0,
+			state.vertex_buffer,
+			0,
+			wgpu.BufferGetSize(state.vertex_buffer),
+		)
+		wgpu.RenderPassEncoderDraw(render_pass, state.vertex_count, 1, 0, 0)
 		wgpu.RenderPassEncoderEnd(render_pass)
 
 		buffer := wgpu.CommandEncoderFinish(encoder, nil)
@@ -255,29 +314,27 @@ run :: proc() {
 
 		wgpu.QueueSubmit(state.queue, {buffer})
 		wgpu.SurfacePresent(state.surface)
-
-		state.color = color_change(state.color, delta)
 	}
 }
 
-color_change :: proc(color: wgpu.Color, delta: f64) -> wgpu.Color {
-	out := color
-
-	transition_time := 10.0
-
-	// The speed we have to use to reach transition_time
-	speed := (1.0 / transition_time) * delta
-	// Target color
-	target := 1.0
-
-	speed_arr := [4]f64{speed, speed, speed, 0}
-	target_arr := [4]f64{target, target, target, 0}
-	out = color + (speed_arr * target_arr)
-
-	return out
+create_buffers :: proc() {
+	buffer_desc := wgpu.BufferDescriptor {
+		size  = u64(slice.size(vertex_data)),
+		usage = {.CopyDst, .Vertex},
+	}
+	state.vertex_buffer = wgpu.DeviceCreateBuffer(state.device, &buffer_desc)
+	state.vertex_count = u32(len(vertex_data)) / 2
+	wgpu.QueueWriteBuffer(
+		state.queue,
+		state.vertex_buffer,
+		0,
+		raw_data(vertex_data),
+		uint(buffer_desc.size),
+	)
 }
 
 finish :: proc() {
+	wgpu.BufferRelease(state.vertex_buffer)
 	wgpu.RenderPipelineRelease(state.pipeline)
 	wgpu.PipelineLayoutRelease(state.pipeline_layout)
 	wgpu.QueueRelease(state.queue)
