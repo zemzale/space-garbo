@@ -9,26 +9,10 @@ import "vendor:wgpu/sdl3glue"
 
 
 vertex_data := []f32 {
-	// x0
-	-.5,
-	.5,
-	// x1,
-	.5,
-	-.5,
-	// x2
-	.0,
-	.5,
-
-
-	// x0
-	-0.8,
-	.8,
-	// x1,
-	.8,
-	-.5,
-	// x2
-	0,
-	0,
+    // x , y , r, g, b 
+	-.5, -.5, 0.1, 0.0, 0.0,
+    .5, -.5, 0.0, 0.1, 0.0,
+	.0, .5, 0.0, 0.0, 1.0,
 }
 
 
@@ -184,13 +168,14 @@ configure_pipeline :: proc() {
 				buffers = raw_data(
 					[]wgpu.VertexBufferLayout {
 						{
-							attributeCount = 1,
+							attributeCount = 2,
 							attributes = raw_data(
 								[]wgpu.VertexAttribute {
 									{shaderLocation = 0, format = .Float32x2, offset = 0},
+									{shaderLocation = 1, format = .Float32x3, offset = 2 * size_of(f32)},
 								},
 							),
-							arrayStride = 2 * size_of(f32),
+							arrayStride = 5 * size_of(f32),
 							stepMode = .Vertex,
 						},
 					},
@@ -287,7 +272,7 @@ run :: proc() {
 			loadOp     = .Clear,
 			storeOp    = .Store,
 			depthSlice = wgpu.DEPTH_SLICE_UNDEFINED,
-			clearValue = [4]f64{0.4, 0.4, 1.0, 1.0},
+			clearValue = [4]f64{0.05, 0.05, 0.05, 1.0},
 		}
 
 		encoder := wgpu.DeviceCreateCommandEncoder(state.device, nil)
@@ -323,7 +308,7 @@ create_buffers :: proc() {
 		usage = {.CopyDst, .Vertex},
 	}
 	state.vertex_buffer = wgpu.DeviceCreateBuffer(state.device, &buffer_desc)
-	state.vertex_count = u32(len(vertex_data)) / 2
+	state.vertex_count = u32(len(vertex_data)) / 5
 	wgpu.QueueWriteBuffer(
 		state.queue,
 		state.vertex_buffer,
