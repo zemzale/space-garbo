@@ -8,11 +8,23 @@ import "vendor:wgpu"
 import "vendor:wgpu/sdl3glue"
 
 
-vertex_data := []f32 {
+vertex_stride: u64 = 5
+
+
+
+point_data := []f32 {
     // x , y , r, g, b 
 	-.5, -.5, 0.1, 0.0, 0.0,
     .5, -.5, 0.0, 0.1, 0.0,
-	.0, .5, 0.0, 0.0, 1.0,
+	0.5, .5, 0.0, 0.0, 1.0,
+	-.5, -.5, 0.1, 0.0, 0.0,
+    .5, .5, 0.0, 0.1, 0.0,
+	-.5, .5, 0.0, 0.0, 1.0,
+}
+
+index_data := []u16{
+    0, 1, 2,
+    0, 2, 3,
 }
 
 
@@ -29,8 +41,10 @@ state: struct {
 	pipeline:        wgpu.RenderPipeline,
 	surface_format:  wgpu.TextureFormat,
 	alpha_mode:      wgpu.CompositeAlphaMode,
-	vertex_count:    u32,
-	vertex_buffer:   wgpu.Buffer,
+	point_buffer:   wgpu.Buffer,
+
+    index_count: u32, 
+    index_buffer: wgpu.Buffer,
 }
 
 
@@ -44,8 +58,8 @@ main :: proc() {
 	state.window = sdl3.CreateWindow(
 		"Space Garbo",
 		600,
-		400,
-		sdl3.WINDOW_HIGH_PIXEL_DENSITY | sdl3.WINDOW_MAXIMIZED | sdl3.WINDOW_RESIZABLE,
+		600,
+		sdl3.WINDOW_HIGH_PIXEL_DENSITY | sdl3.WINDOW_RESIZABLE,
 	)
 	defer sdl3.DestroyWindow(state.window)
 
@@ -175,7 +189,7 @@ configure_pipeline :: proc() {
 									{shaderLocation = 1, format = .Float32x3, offset = 2 * size_of(f32)},
 								},
 							),
-							arrayStride = 5 * size_of(f32),
+							arrayStride = vertex_stride * size_of(f32),
 							stepMode = .Vertex,
 						},
 					},
@@ -287,11 +301,12 @@ run :: proc() {
 		wgpu.RenderPassEncoderSetVertexBuffer(
 			render_pass,
 			0,
-			state.vertex_buffer,
+			state.point_buffer,
 			0,
-			wgpu.BufferGetSize(state.vertex_buffer),
+			wgpu.BufferGetSize(state.point_buffer),
 		)
-		wgpu.RenderPassEncoderDraw(render_pass, state.vertex_count, 1, 0, 0)
+        wgpu.RenderPassEncoderSetIndexBuffer(render_pass, 0, state.index_buffer, 0, wgpu.BufferRelease(state.index_buffer))
+		wgpu.RenderPassEncoderDrawIndexed(render_pass, 0, state.index_count, 1, 0, 0)
 		wgpu.RenderPassEncoderEnd(render_pass)
 
 		buffer := wgpu.CommandEncoderFinish(encoder, nil)
@@ -303,23 +318,40 @@ run :: proc() {
 }
 
 create_buffers :: proc() {
-	buffer_desc := wgpu.BufferDescriptor {
-		size  = u64(slice.size(vertex_data)),
+
+    state.index_count = u32(len(index_data))
+
+	point_buf_desc := wgpu.BufferDescriptor {
+		size  = u64(slice.size(point_data)),
 		usage = {.CopyDst, .Vertex},
 	}
-	state.vertex_buffer = wgpu.DeviceCreateBuffer(state.device, &buffer_desc)
-	state.vertex_count = u32(len(vertex_data)) / 5
+	index_buf_desc := wgpu.BufferDescriptor {
+		size  = u64(slice.size(index_data)) * size_of(u16),
+ 		usage = {.CopyDst, .Index},
+	}
+
+	state.point_buffer = wgpu.DeviceCreateBuffer(state.device, &point_buf_desc)
+	state.index_buffer = wgpu.DeviceCreateBuffer(state.device, &index_buf_desc)
+
 	wgpu.QueueWriteBuffer(
 		state.queue,
-		state.vertex_buffer,
+		state.point_buffer,
 		0,
-		raw_data(vertex_data),
-		uint(buffer_desc.size),
+		raw_data(point_data),
+		uint(point_buf_desc.size),
+	)
+	wgpu.QueueWriteBuffer(
+		state.queue,
+		state.index_buffer,
+		0,
+		raw_data(index_data),
+		uint(index_buf_desc.size),
 	)
 }
 
 finish :: proc() {
-	wgpu.BufferRelease(state.vertex_buffer)
+	wgpu.BufferRelease(state.point_buffer)
+    wgpu.BufferRelease(state.index_buffer)
 	wgpu.RenderPipelineRelease(state.pipeline)
 	wgpu.PipelineLayoutRelease(state.pipeline_layout)
 	wgpu.QueueRelease(state.queue)
