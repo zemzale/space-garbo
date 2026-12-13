@@ -2,43 +2,16 @@ package main
 
 import "base:runtime"
 import "core:fmt"
+import "core:os"
 import "core:slice"
+import "core:strconv"
+import "core:strings"
 import "vendor:sdl3"
 import "vendor:wgpu"
 import "vendor:wgpu/sdl3glue"
 
 
 vertex_stride: u64 = 5
-
-point_data := []f32 {
-	// x , y , r, g, b
-	-.5,
-	-.5,
-	0.1,
-	0.0,
-	0.0,
-	//
-	.5,
-	-.5,
-	0.0,
-	0.1,
-	0.0,
-	//
-	.5,
-	.5,
-	0.0,
-	0.0,
-	1.0,
-	//
-	-.5,
-	.5,
-	0.1,
-	0.0,
-	0.0,
-}
-
-index_data := []u16{0, 1, 2, 0, 2, 3}
-
 
 state: struct {
 	ctx:             runtime.Context,
@@ -61,7 +34,6 @@ state: struct {
 
 main :: proc() {
 	state.ctx = context
-
 
 	_ = sdl3.Init(sdl3.INIT_VIDEO)
 	defer sdl3.Quit()
@@ -88,7 +60,13 @@ main :: proc() {
 	check_supported_limits()
 	configure_surface()
 	configure_pipeline()
-	create_buffers()
+
+	point_data, index_data, err := load_geometry("./resources/webgpu.txt")
+	if err != nil {
+		fmt.printf("failed to load geometry data : %s \n", err)
+		return
+	}
+	create_buffers(point_data, index_data)
 
 	run()
 
@@ -155,6 +133,8 @@ configure_surface :: proc() {
 	state.alpha_mode = surface_capabilities.alphaModes[0]
 
 
+	fmt.println("surface_format : ", state.surface_format)
+
 	state.config = wgpu.SurfaceConfiguration {
 		device      = state.device,
 		usage       = {.RenderAttachment},
@@ -169,20 +149,20 @@ configure_surface :: proc() {
 	state.queue = wgpu.DeviceGetQueue(state.device)
 }
 
-configure_pipeline :: proc() {
+Error :: union {
+	os.Error,
+	string,
+}
 
+configure_pipeline :: proc() -> Error {
 	color_target := wgpu.ColorTargetState {
 		format    = state.surface_format,
 		blend     = &{},
 		writeMask = wgpu.ColorWriteMaskFlags_All,
 	}
 
-	shader := #load("shader.wgsl", string)
 
-	shader_module := wgpu.DeviceCreateShaderModule(
-		state.device,
-		&{nextInChain = &wgpu.ShaderSourceWGSL{sType = .ShaderSourceWGSL, code = shader}},
-	)
+	shader_module := load_shader_module(state.device, "shader.wgsl") or_return
 	state.pipeline_layout = wgpu.DeviceCreatePipelineLayout(state.device, &{})
 	state.pipeline = wgpu.DeviceCreateRenderPipeline(
 		state.device,
@@ -229,6 +209,8 @@ configure_pipeline :: proc() {
 			multisample = {count = 1, mask = max(u32), alphaToCoverageEnabled = false},
 		},
 	)
+
+	return nil
 }
 
 run :: proc() {
@@ -335,7 +317,7 @@ run :: proc() {
 	}
 }
 
-create_buffers :: proc() {
+create_buffers :: proc(point_data: []f32, index_data: []u16) {
 
 	state.index_count = u32(len(index_data))
 
@@ -394,4 +376,115 @@ get_frame_buffer_size :: proc() -> (width, height: u32) {
 	w, h: i32
 	_ = sdl3.GetWindowSizeInPixels(state.window, &w, &h)
 	return u32(w), u32(h)
+}
+
+Gemometry_Error :: union {
+	os.Error,
+	string,
+}
+
+load_geometry :: proc(
+	path: string,
+) -> (
+	point_data: []f32,
+	index_data: []u16,
+	err: Gemometry_Error,
+) {
+	file_data := os.read_entire_file_from_path(path, context.allocator) or_return
+	defer delete(file_data, context.allocator)
+
+	Section :: enum {
+		None,
+		Points,
+		Indices,
+	}
+
+	current_section := Section.None
+
+	points: [dynamic]f32
+	indicies: [dynamic]u16
+
+
+	line_number: u16
+
+	it := string(file_data)
+	for line in strings.split_lines_iterator(&it) {
+		line_number += 1
+
+		if line == "[points]" {
+			current_section = .Points
+			continue
+		}
+		if line == "[indices]" {
+			current_section = .Indices
+			continue
+		}
+
+		if len(line) == 0 || line[0] == '#' {
+			continue
+		}
+
+		switch current_section {
+		case .Points:
+			line := line
+			for token in strings.fields_iterator(&line) {
+				point, ok := strconv.parse_f32(token)
+				if !ok {
+					return nil, nil, fmt.aprintf(
+						"invalid point value %q in %s at line %d",
+						token,
+						path,
+						line_number,
+					)
+				}
+				append(&points, point)
+			}
+		case .Indices:
+			line := line
+			for token in strings.fields_iterator(&line) {
+				point, ok := strconv.parse_u64(token)
+				if !ok {
+					return nil, nil, fmt.aprintf(
+						"invalid point value %q in %s at line %d",
+						token,
+						path,
+						line_number,
+					)
+				}
+				if point > u64(max(u16)) {
+					return nil, nil, fmt.aprintf(
+						"point values can't be higher than %d, got %d",
+						max(u16),
+						point,
+					)
+				}
+				append(&indicies, auto_cast point)
+			}
+		case .None:
+			continue
+		}
+	}
+
+	return points[:], indicies[:], nil
+}
+
+load_shader_module :: proc(
+	device: wgpu.Device,
+	path: string,
+) -> (
+	shader_module: wgpu.ShaderModule,
+	err: os.Error,
+) {
+	shader := os.read_entire_file_from_path(path, context.allocator) or_return
+
+	return wgpu.DeviceCreateShaderModule(
+			state.device,
+			&{
+				nextInChain = &wgpu.ShaderSourceWGSL {
+					sType = .ShaderSourceWGSL,
+					code = string(shader),
+				},
+			},
+		),
+		nil
 }
