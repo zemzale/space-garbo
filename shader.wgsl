@@ -11,6 +11,7 @@ struct VertexOutput {
 
 @vertex
 fn vs_main(in: VertexInput) -> VertexOutput {
+    // ration and offset fixes the pos
     let ratio = 640.0 / 480.0;
     let offset = vec2f(-0.6875, -0.463);
     var out: VertexOutput;
@@ -21,6 +22,7 @@ fn vs_main(in: VertexInput) -> VertexOutput {
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4f {
+    // we are color correcting for sRGB
     let linear_color = pow(in.color, vec3f(2.2));
     return vec4f(linear_color, 1.0);
 }
