@@ -29,6 +29,25 @@ If local script execution is restricted, use:
 powershell -ExecutionPolicy Bypass -File .\dev.ps1
 ```
 
+## Linux development
+
+Requirements:
+
+- Odin (with its vendor libraries; wgpu-native for Linux ships in
+  `vendor/wgpu/lib`).
+- SDL3 installed as a system library (`libSDL3.so` on the linker path).
+- A GPU and driver supporting Vulkan.
+
+From a shell in this folder:
+
+```sh
+./dev.sh check   # Type-check
+./dev.sh build   # Build a debug executable
+./dev.sh         # Build and run
+```
+
+## Notes
+
 Build output is in `build/` and is ignored by Git. Press Escape or close the
 window to exit. Rebuild after changing the shader. No API keys, environment
 files, or external services are required.
