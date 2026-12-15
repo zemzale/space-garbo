@@ -29,6 +29,8 @@ state: struct {
 	point_buffer:    wgpu.Buffer,
 	index_count:     u32,
 	index_buffer:    wgpu.Buffer,
+	uniform_buffer:  wgpu.Buffer,
+	current_time:    f32,
 }
 
 
@@ -329,9 +331,14 @@ create_buffers :: proc(point_data: []f32, index_data: []u16) {
 		size  = u64(slice.size(index_data)) * size_of(u16),
 		usage = {.CopyDst, .Index},
 	}
+	unifor_buf_desc := wgpu.BufferDescriptor {
+		size  = 4 * size_of(f32),
+		usage = {.CopyDst, .Uniform},
+	}
 
 	state.point_buffer = wgpu.DeviceCreateBuffer(state.device, &point_buf_desc)
 	state.index_buffer = wgpu.DeviceCreateBuffer(state.device, &index_buf_desc)
+	state.uniform_buffer = wgpu.DeviceCreateBuffer(state.device, &unifor_buf_desc)
 
 	wgpu.QueueWriteBuffer(
 		state.queue,
@@ -347,6 +354,7 @@ create_buffers :: proc(point_data: []f32, index_data: []u16) {
 		raw_data(index_data),
 		uint(index_buf_desc.size),
 	)
+	wgpu.QueueWriteBuffer(state.queue, state.uniform_buffer, 0, &state.current_time, size_of(f32))
 }
 
 finish :: proc() {
