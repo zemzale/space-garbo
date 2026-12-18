@@ -17,7 +17,7 @@ Uniforms :: struct #align (16) {
 
 #assert(align_of(Uniforms) == 16)
 
-vertex_stride: u64 = 5
+vertex_stride: u64 = 6
 
 state: struct {
 	ctx:               runtime.Context,
@@ -70,7 +70,7 @@ main :: proc() {
 
 	check_supported_limits()
 	configure_surface()
-	point_data, index_data, err := load_geometry("./resources/webgpu.txt")
+	point_data, index_data, err := load_geometry("./resources/pyramid.txt")
 	if err != nil {
 		fmt.printf("failed to load geometry data : %s \n", err)
 		return
@@ -227,11 +227,11 @@ configure_pipeline :: proc() -> Error {
 							attributeCount = 2,
 							attributes = raw_data(
 								[]wgpu.VertexAttribute {
-									{shaderLocation = 0, format = .Float32x2, offset = 0},
+									{shaderLocation = 0, format = .Float32x3, offset = 0},
 									{
 										shaderLocation = 1,
 										format = .Float32x3,
-										offset = 2 * size_of(f32),
+										offset = 3 * size_of(f32),
 									},
 								},
 							),
