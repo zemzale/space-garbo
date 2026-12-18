@@ -14,23 +14,25 @@ import "vendor:wgpu/sdl3glue"
 vertex_stride: u64 = 5
 
 state: struct {
-	ctx:             runtime.Context,
-	window:          ^sdl3.Window,
-	instance:        wgpu.Instance,
-	surface:         wgpu.Surface,
-	adapter:         wgpu.Adapter,
-	device:          wgpu.Device,
-	config:          wgpu.SurfaceConfiguration,
-	queue:           wgpu.Queue,
-	pipeline_layout: wgpu.PipelineLayout,
-	pipeline:        wgpu.RenderPipeline,
-	surface_format:  wgpu.TextureFormat,
-	alpha_mode:      wgpu.CompositeAlphaMode,
-	point_buffer:    wgpu.Buffer,
-	index_count:     u32,
-	index_buffer:    wgpu.Buffer,
-	uniform_buffer:  wgpu.Buffer,
-	current_time:    f32,
+	ctx:               runtime.Context,
+	window:            ^sdl3.Window,
+	instance:          wgpu.Instance,
+	surface:           wgpu.Surface,
+	adapter:           wgpu.Adapter,
+	device:            wgpu.Device,
+	config:            wgpu.SurfaceConfiguration,
+	queue:             wgpu.Queue,
+	pipeline_layout:   wgpu.PipelineLayout,
+	pipeline:          wgpu.RenderPipeline,
+	surface_format:    wgpu.TextureFormat,
+	alpha_mode:        wgpu.CompositeAlphaMode,
+	point_buffer:      wgpu.Buffer,
+	index_count:       u32,
+	index_buffer:      wgpu.Buffer,
+	uniform_buffer:    wgpu.Buffer,
+	current_time:      f32,
+	bind_group_layout: wgpu.BindGroupLayout,
+	bind_group:        wgpu.BindGroup,
 }
 
 
@@ -59,16 +61,16 @@ main :: proc() {
 	)
 	wgpu.AdapterRequestDevice(state.adapter, nil, {callback = on_device})
 
+
 	check_supported_limits()
 	configure_surface()
-	configure_pipeline()
-
 	point_data, index_data, err := load_geometry("./resources/webgpu.txt")
 	if err != nil {
 		fmt.printf("failed to load geometry data : %s \n", err)
 		return
 	}
 	create_buffers(point_data, index_data)
+	configure_pipeline()
 
 	run()
 
@@ -165,7 +167,48 @@ configure_pipeline :: proc() -> Error {
 
 
 	shader_module := load_shader_module(state.device, "shader.wgsl") or_return
-	state.pipeline_layout = wgpu.DeviceCreatePipelineLayout(state.device, &{})
+
+	state.bind_group_layout = wgpu.DeviceCreateBindGroupLayout(
+		state.device,
+		&{
+			entryCount = 1,
+			entries = raw_data(
+				[]wgpu.BindGroupLayoutEntry {
+					{
+						binding = 0,
+						visibility = {.Vertex},
+						buffer = {type = .Uniform, minBindingSize = 4 * size_of(f32)},
+					},
+				},
+			),
+		},
+	)
+
+	state.bind_group = wgpu.DeviceCreateBindGroup(
+		state.device,
+		&{
+			layout = state.bind_group_layout,
+			entryCount = 1,
+			entries = raw_data(
+				[]wgpu.BindGroupEntry {
+					{
+						binding = 0,
+						buffer = state.uniform_buffer,
+						offset = 0,
+						size = 4 * size_of(f32),
+					},
+				},
+			),
+		},
+	)
+
+	state.pipeline_layout = wgpu.DeviceCreatePipelineLayout(
+		state.device,
+		&{
+			bindGroupLayoutCount = 1,
+			bindGroupLayouts = raw_data([]wgpu.BindGroupLayout{state.bind_group_layout}),
+		},
+	)
 	state.pipeline = wgpu.DeviceCreateRenderPipeline(
 		state.device,
 		&{
@@ -222,7 +265,9 @@ run :: proc() {
 	main_loop: for {
 		now := sdl3.GetTicksNS()
 		delta := f64(now - last) / 1_000_000_000
+		state.current_time = f32(now) / 1_000_000_000
 		last = now
+
 
 		flags := sdl3.GetWindowFlags(state.window)
 		if .MINIMIZED in flags {
@@ -308,6 +353,15 @@ run :: proc() {
 			0,
 			wgpu.BufferGetSize(state.index_buffer),
 		)
+		wgpu.QueueWriteBuffer(
+			state.queue,
+			state.uniform_buffer,
+			0,
+			&state.current_time,
+			size_of(f32),
+		)
+
+		wgpu.RenderPassEncoderSetBindGroup(render_pass, 0, state.bind_group, nil)
 		wgpu.RenderPassEncoderDrawIndexed(render_pass, state.index_count, 1, 0, 0, 0)
 		wgpu.RenderPassEncoderEnd(render_pass)
 
@@ -317,6 +371,9 @@ run :: proc() {
 		wgpu.QueueSubmit(state.queue, {buffer})
 		wgpu.SurfacePresent(state.surface)
 	}
+}
+
+create_bind_buffers :: proc() {
 }
 
 create_buffers :: proc(point_data: []f32, index_data: []u16) {
@@ -358,6 +415,9 @@ create_buffers :: proc(point_data: []f32, index_data: []u16) {
 }
 
 finish :: proc() {
+	wgpu.BindGroupLayoutRelease(state.bind_group_layout)
+	wgpu.BindGroupRelease(state.bind_group)
+	wgpu.BufferRelease(state.uniform_buffer)
 	wgpu.BufferRelease(state.point_buffer)
 	wgpu.BufferRelease(state.index_buffer)
 	wgpu.RenderPipelineRelease(state.pipeline)
