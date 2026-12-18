@@ -10,6 +10,12 @@ import "vendor:sdl3"
 import "vendor:wgpu"
 import "vendor:wgpu/sdl3glue"
 
+Uniforms :: struct #align (16) {
+	color: [4]f32,
+	time:  f32,
+}
+
+#assert(align_of(Uniforms) == 16)
 
 vertex_stride: u64 = 5
 
@@ -30,7 +36,7 @@ state: struct {
 	index_count:       u32,
 	index_buffer:      wgpu.Buffer,
 	uniform_buffer:    wgpu.Buffer,
-	current_time:      f32,
+	uniforms_data:     Uniforms,
 	bind_group_layout: wgpu.BindGroupLayout,
 	bind_group:        wgpu.BindGroup,
 }
@@ -176,8 +182,8 @@ configure_pipeline :: proc() -> Error {
 				[]wgpu.BindGroupLayoutEntry {
 					{
 						binding = 0,
-						visibility = {.Vertex},
-						buffer = {type = .Uniform, minBindingSize = 4 * size_of(f32)},
+						visibility = {.Vertex, .Fragment},
+						buffer = {type = .Uniform, minBindingSize = size_of(Uniforms)},
 					},
 				},
 			),
@@ -195,7 +201,7 @@ configure_pipeline :: proc() -> Error {
 						binding = 0,
 						buffer = state.uniform_buffer,
 						offset = 0,
-						size = 4 * size_of(f32),
+						size = size_of(Uniforms),
 					},
 				},
 			),
@@ -265,7 +271,7 @@ run :: proc() {
 	main_loop: for {
 		now := sdl3.GetTicksNS()
 		delta := f64(now - last) / 1_000_000_000
-		state.current_time = f32(now) / 1_000_000_000
+		state.uniforms_data.time = f32(now) / 1_000_000_000
 		last = now
 
 
@@ -357,11 +363,11 @@ run :: proc() {
 			state.queue,
 			state.uniform_buffer,
 			0,
-			&state.current_time,
-			size_of(f32),
+			&state.uniforms_data,
+			size_of(Uniforms),
 		)
 
-		wgpu.RenderPassEncoderSetBindGroup(render_pass, 0, state.bind_group, nil)
+		wgpu.RenderPassEncoderSetBindGroup(render_pass, 0, state.bind_group)
 		wgpu.RenderPassEncoderDrawIndexed(render_pass, state.index_count, 1, 0, 0, 0)
 		wgpu.RenderPassEncoderEnd(render_pass)
 
@@ -389,7 +395,7 @@ create_buffers :: proc(point_data: []f32, index_data: []u16) {
 		usage = {.CopyDst, .Index},
 	}
 	unifor_buf_desc := wgpu.BufferDescriptor {
-		size  = 4 * size_of(f32),
+		size  = size_of(Uniforms),
 		usage = {.CopyDst, .Uniform},
 	}
 
@@ -411,7 +417,18 @@ create_buffers :: proc(point_data: []f32, index_data: []u16) {
 		raw_data(index_data),
 		uint(index_buf_desc.size),
 	)
-	wgpu.QueueWriteBuffer(state.queue, state.uniform_buffer, 0, &state.current_time, size_of(f32))
+
+	state.uniforms_data = Uniforms {
+		time  = 0,
+		color = [4]f32{0.0, 1.0, 0.4, 1.0},
+	}
+	wgpu.QueueWriteBuffer(
+		state.queue,
+		state.uniform_buffer,
+		0,
+		&state.uniforms_data,
+		size_of(Uniforms),
+	)
 }
 
 finish :: proc() {
