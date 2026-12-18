@@ -18,27 +18,30 @@ Uniforms :: struct #align (16) {
 #assert(align_of(Uniforms) == 16)
 
 vertex_stride: u64 = 6
+depth_texture_format: wgpu.TextureFormat = .Depth24Plus
 
 state: struct {
-	ctx:               runtime.Context,
-	window:            ^sdl3.Window,
-	instance:          wgpu.Instance,
-	surface:           wgpu.Surface,
-	adapter:           wgpu.Adapter,
-	device:            wgpu.Device,
-	config:            wgpu.SurfaceConfiguration,
-	queue:             wgpu.Queue,
-	pipeline_layout:   wgpu.PipelineLayout,
-	pipeline:          wgpu.RenderPipeline,
-	surface_format:    wgpu.TextureFormat,
-	alpha_mode:        wgpu.CompositeAlphaMode,
-	point_buffer:      wgpu.Buffer,
-	index_count:       u32,
-	index_buffer:      wgpu.Buffer,
-	uniform_buffer:    wgpu.Buffer,
-	uniforms_data:     Uniforms,
-	bind_group_layout: wgpu.BindGroupLayout,
-	bind_group:        wgpu.BindGroup,
+	ctx:                runtime.Context,
+	window:             ^sdl3.Window,
+	instance:           wgpu.Instance,
+	surface:            wgpu.Surface,
+	adapter:            wgpu.Adapter,
+	device:             wgpu.Device,
+	config:             wgpu.SurfaceConfiguration,
+	queue:              wgpu.Queue,
+	pipeline_layout:    wgpu.PipelineLayout,
+	pipeline:           wgpu.RenderPipeline,
+	surface_format:     wgpu.TextureFormat,
+	alpha_mode:         wgpu.CompositeAlphaMode,
+	point_buffer:       wgpu.Buffer,
+	index_count:        u32,
+	index_buffer:       wgpu.Buffer,
+	uniform_buffer:     wgpu.Buffer,
+	uniforms_data:      Uniforms,
+	bind_group_layout:  wgpu.BindGroupLayout,
+	bind_group:         wgpu.BindGroup,
+	depth_texture:      wgpu.Texture,
+	depth_texture_view: wgpu.TextureView,
 }
 
 
@@ -76,6 +79,8 @@ main :: proc() {
 		return
 	}
 	create_buffers(point_data, index_data)
+	create_depth_texture()
+	create_depth_texture_view()
 	configure_pipeline()
 
 	run()
@@ -258,6 +263,13 @@ configure_pipeline :: proc() -> Error {
 				constantCount = 0,
 			},
 			multisample = {count = 1, mask = max(u32), alphaToCoverageEnabled = false},
+			depthStencil = &{
+				depthCompare = .Less,
+				depthWriteEnabled = .True,
+				format = depth_texture_format,
+				stencilReadMask = 0,
+				stencilWriteMask = 0,
+			},
 		},
 	)
 
@@ -336,12 +348,28 @@ run :: proc() {
 			clearValue = [4]f64{0.05, 0.05, 0.05, 1.0},
 		}
 
+		depth_stencil_attachment := wgpu.RenderPassDepthStencilAttachment {
+			view              = state.depth_texture_view,
+			depthClearValue   = 1.0,
+			depthLoadOp       = .Clear,
+			depthStoreOp      = .Store,
+			depthReadOnly     = false,
+			stencilClearValue = 0,
+			stencilLoadOp     = .Clear,
+			stencilStoreOp    = .Store,
+			stencilReadOnly   = true,
+		}
+
 		encoder := wgpu.DeviceCreateCommandEncoder(state.device, nil)
 		defer wgpu.CommandEncoderRelease(encoder)
 
 		render_pass := wgpu.CommandEncoderBeginRenderPass(
 			encoder,
-			&{colorAttachments = &color_attachent, colorAttachmentCount = 1},
+			&{
+				colorAttachments = &color_attachent,
+				colorAttachmentCount = 1,
+				depthStencilAttachment = &depth_stencil_attachment,
+			},
 		)
 		defer wgpu.RenderPassEncoderRelease(render_pass)
 		wgpu.RenderPassEncoderSetPipeline(render_pass, state.pipeline)
@@ -432,6 +460,11 @@ create_buffers :: proc(point_data: []f32, index_data: []u16) {
 }
 
 finish :: proc() {
+
+	wgpu.TextureViewRelease(state.depth_texture_view)
+	wgpu.TextureDestroy(state.depth_texture)
+	wgpu.TextureRelease(state.depth_texture)
+
 	wgpu.BindGroupLayoutRelease(state.bind_group_layout)
 	wgpu.BindGroupRelease(state.bind_group)
 	wgpu.BufferRelease(state.uniform_buffer)
@@ -572,4 +605,35 @@ load_shader_module :: proc(
 			},
 		),
 		nil
+}
+
+create_depth_texture :: proc() {
+	state.depth_texture = wgpu.DeviceCreateTexture(
+		state.device,
+		&{
+			dimension = ._2D,
+			format = depth_texture_format,
+			mipLevelCount = 1,
+			sampleCount = 1,
+			size = {640, 480, 1},
+			usage = {.RenderAttachment},
+			viewFormatCount = 1,
+			viewFormats = &depth_texture_format,
+		},
+	)
+}
+
+create_depth_texture_view :: proc() {
+	state.depth_texture_view = wgpu.TextureCreateView(
+		state.depth_texture,
+		&{
+			aspect = .DepthOnly,
+			baseArrayLayer = 0,
+			arrayLayerCount = 1,
+			baseMipLevel = 0,
+			mipLevelCount = 1,
+			dimension = ._2D,
+			format = depth_texture_format,
+		},
+	)
 }
