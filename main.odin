@@ -11,8 +11,11 @@ import "vendor:wgpu"
 import "vendor:wgpu/sdl3glue"
 
 Uniforms :: struct #align (16) {
-	color: [4]f32,
-	time:  f32,
+	projectionMatrix: [4]f32,
+	viewMatrix:       [4]f32,
+	modelMatrx:       [4]f32,
+	color:            [4]f32,
+	time:             f32,
 }
 
 #assert(align_of(Uniforms) == 16)

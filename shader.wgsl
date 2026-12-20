@@ -1,4 +1,7 @@
 struct Uniforms {
+    projectionMatrix: mat4x4f,
+    viewMatrix: mat4x4f,
+    modelMatrix: mat4x4f,
     color: vec4f,
     time: f32,
 };
@@ -17,6 +20,26 @@ struct VertexOutput {
 
 const pi = 3.14159265359;
 
+// Build an orthographic projection matrix
+fn makeOrthographicProj(ratio: f32, near: f32, far: f32, scale: f32) -> mat4x4f {
+	return transpose(mat4x4f(
+		1.0 / scale,      0.0,           0.0,                  0.0,
+		    0.0,     ratio / scale,      0.0,                  0.0,
+		    0.0,          0.0,      1.0 / (far - near), -near / (far - near),
+		    0.0,          0.0,           0.0,                  1.0,
+	));
+}
+
+// Build a perspective projection matrix
+fn makePerspectiveProj(ratio: f32, near: f32, far: f32, focalLength: f32) -> mat4x4f {
+	let divides = 1.0 / (far - near);
+	return transpose(mat4x4f(
+		focalLength,         0.0,              0.0,               0.0,
+		    0.0,     focalLength * ratio,      0.0,               0.0,
+		    0.0,             0.0,         far * divides, -far * near * divides,
+		    0.0,             0.0,              1.0,               0.0,
+	));
+}
 
 @vertex
 fn vs_main(in: VertexInput) -> VertexOutput {
@@ -63,29 +86,21 @@ fn vs_main(in: VertexInput) -> VertexOutput {
 		0.0,  0.0, 0.0, 1.0,
 	));
 
-	// Move the view point
-	let focalPoint = vec3f(0.0, 0.0, -2.0);
-	position = position - focalPoint;
-
-    position.x /= position.z;
-    position.y /= position.z;
-
-    let near = 0.0;
-    let far = 100.0;
-    let scale = 1.0;
-    let P = transpose(mat4x4f(
-        1.0 / scale,      0.0,           0.0,                  0.0,
-            0.0,     ratio / scale,      0.0,                  0.0,
-            0.0,          0.0,      1.0 / (far - near), -near / (far - near),
-            0.0,          0.0,           0.0,                  1.0,
+    let focalPoint = vec3f(0.0, 0.0, -2.0);
+    let T2 = transpose(mat4x4f(
+		1.0, 0.0, 0.0, -focalPoint.x,
+		0.0, 1.0, 0.0, -focalPoint.y,
+		0.0, 0.0, 1.0, -focalPoint.z,
+		0.0, 0.0, 0.0, 1.0,
     ));
 
-	// Compose and apply rotations
-	// (S then T then R1 then R2, remember this reads backwards)
-	let homogeneous_position = vec4f(position, 1.0);
-	let viewspace_position = T2 * R2 * R1 * T * S * homogeneous_position;
+    let homogenouse_position = vec4f(in.position, 1.0);
+    let viewspace_position = T2 * R2 * R1 * T * S * homogenouse_position;
 
-    out.position = P * viewspace_projection;
+    //let P = makeOrthographicProj(ratio, -1.0, 1.0, 1.0);
+    let P = makePerspectiveProj(ratio, 0.01, 100, 2.0);
+
+    out.position = P * viewspace_position;
     out.color = in.color;
 
     return out;
