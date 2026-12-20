@@ -12,11 +12,20 @@ import "vendor:sdl3"
 import "vendor:wgpu"
 import "vendor:wgpu/sdl3glue"
 
+Vec3 :: [3]f32
+Vec4 :: [4]f32
+
+VertexAttributes :: struct {
+	position: Vec3,
+	normal:   Vec3,
+	color:    Vec3,
+}
+
 Uniforms :: struct #align (16) {
 	projectionMatrix: matrix[4, 4]f32,
 	viewMatrix:       matrix[4, 4]f32,
 	modelMatrx:       matrix[4, 4]f32,
-	color:            [4]f32,
+	color:            Vec4,
 	time:             f32,
 }
 
@@ -83,14 +92,12 @@ main :: proc() {
 	state.instance = wgpu.CreateInstance()
 	state.surface = sdl3glue.GetSurface(state.instance, state.window)
 
-
 	wgpu.InstanceRequestAdapter(
 		state.instance,
 		&{compatibleSurface = state.surface},
 		{callback = on_adapter},
 	)
 	wgpu.AdapterRequestDevice(state.adapter, nil, {callback = on_device})
-
 
 	check_supported_limits()
 	configure_surface()
@@ -241,6 +248,7 @@ configure_pipeline :: proc() -> Error {
 			bindGroupLayouts = raw_data([]wgpu.BindGroupLayout{state.bind_group_layout}),
 		},
 	)
+
 	state.pipeline = wgpu.DeviceCreateRenderPipeline(
 		state.device,
 		&{
@@ -250,18 +258,23 @@ configure_pipeline :: proc() -> Error {
 				buffers = raw_data(
 					[]wgpu.VertexBufferLayout {
 						{
-							attributeCount = 2,
+							attributeCount = 3,
 							attributes = raw_data(
 								[]wgpu.VertexAttribute {
 									{shaderLocation = 0, format = .Float32x3, offset = 0},
 									{
 										shaderLocation = 1,
 										format = .Float32x3,
-										offset = 3 * size_of(f32),
+										offset = auto_cast offset_of(VertexAttributes, normal),
+									},
+									{
+										shaderLocation = 2,
+										format = .Float32x3,
+										offset = auto_cast offset_of(VertexAttributes, color),
 									},
 								},
 							),
-							arrayStride = vertex_stride * size_of(f32),
+							arrayStride = size_of(VertexAttributes),
 							stepMode = .Vertex,
 						},
 					},
