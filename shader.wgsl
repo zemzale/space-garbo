@@ -18,89 +18,10 @@ struct VertexOutput {
     @location(0) color: vec3f,
 };
 
-const pi = 3.14159265359;
-
-// Build an orthographic projection matrix
-fn makeOrthographicProj(ratio: f32, near: f32, far: f32, scale: f32) -> mat4x4f {
-	return transpose(mat4x4f(
-		1.0 / scale,      0.0,           0.0,                  0.0,
-		    0.0,     ratio / scale,      0.0,                  0.0,
-		    0.0,          0.0,      1.0 / (far - near), -near / (far - near),
-		    0.0,          0.0,           0.0,                  1.0,
-	));
-}
-
-// Build a perspective projection matrix
-fn makePerspectiveProj(ratio: f32, near: f32, far: f32, focalLength: f32) -> mat4x4f {
-	let divides = 1.0 / (far - near);
-	return transpose(mat4x4f(
-		focalLength,         0.0,              0.0,               0.0,
-		    0.0,     focalLength * ratio,      0.0,               0.0,
-		    0.0,             0.0,         far * divides, -far * near * divides,
-		    0.0,             0.0,              1.0,               0.0,
-	));
-}
-
 @vertex
 fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
-	let ratio = 640.0 / 480.0;
-	var offset = vec2f(0.0);
-
-	// Scale the object
-	let S = transpose(mat4x4f(
-		0.3,  0.0, 0.0, 0.0,
-		0.0,  0.3, 0.0, 0.0,
-		0.0,  0.0, 0.3, 0.0,
-		0.0,  0.0, 0.0, 1.0,
-	));
-
-	// Translate the object
-	let T = transpose(mat4x4f(
-		1.0,  0.0, 0.0, 0.5,
-		0.0,  1.0, 0.0, 0.0,
-		0.0,  0.0, 1.0, 0.0,
-		0.0,  0.0, 0.0, 1.0,
-	));
-
-	// Rotate the model in the XY plane
-	let angle1 = uUniforms.time;
-	let c1 = cos(angle1);
-	let s1 = sin(angle1);
-	let R1 = transpose(mat4x4f(
-		 c1,  s1, 0.0, 0.0,
-		-s1,  c1, 0.0, 0.0,
-		0.0, 0.0, 1.0, 0.0,
-		0.0,  0.0, 0.0, 1.0,
-	));
-
-	// Tilt the view point in the YZ plane
-	// by three 8th of turn (1 turn = 2 pi)
-	let angle2 = 3.0 * pi / 4.0;
-	let c2 = cos(angle2);
-	let s2 = sin(angle2);
-	let R2 = transpose(mat4x4f(
-		1.0, 0.0, 0.0, 0.0,
-		0.0,  c2,  s2, 0.0,
-		0.0, -s2,  c2, 0.0,
-		0.0,  0.0, 0.0, 1.0,
-	));
-
-    let focalPoint = vec3f(0.0, 0.0, -2.0);
-    let T2 = transpose(mat4x4f(
-		1.0, 0.0, 0.0, -focalPoint.x,
-		0.0, 1.0, 0.0, -focalPoint.y,
-		0.0, 0.0, 1.0, -focalPoint.z,
-		0.0, 0.0, 0.0, 1.0,
-    ));
-
-    let homogenouse_position = vec4f(in.position, 1.0);
-    let viewspace_position = T2 * R2 * R1 * T * S * homogenouse_position;
-
-    //let P = makeOrthographicProj(ratio, -1.0, 1.0, 1.0);
-    let P = makePerspectiveProj(ratio, 0.01, 100, 2.0);
-
-    out.position = P * viewspace_position;
+    out.position = uUniforms.projectionMatrix * uUniforms.viewMatrix * uUniforms.modelMatrix * vec4f(in.position, 1.0);
     out.color = in.color;
 
     return out;

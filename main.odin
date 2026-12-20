@@ -2,6 +2,8 @@ package main
 
 import "base:runtime"
 import "core:fmt"
+import "core:math"
+import "core:math/linalg"
 import "core:os"
 import "core:slice"
 import "core:strconv"
@@ -11,14 +13,30 @@ import "vendor:wgpu"
 import "vendor:wgpu/sdl3glue"
 
 Uniforms :: struct #align (16) {
-	projectionMatrix: [4]f32,
-	viewMatrix:       [4]f32,
-	modelMatrx:       [4]f32,
+	projectionMatrix: matrix[4, 4]f32,
+	viewMatrix:       matrix[4, 4]f32,
+	modelMatrx:       matrix[4, 4]f32,
 	color:            [4]f32,
 	time:             f32,
 }
 
 #assert(align_of(Uniforms) == 16)
+
+// Scale the object
+S := matrix[4, 4]f32{
+	0.3, 0.0, 0.0, 0.0,
+	0.0, 0.3, 0.0, 0.0,
+	0.0, 0.0, 0.3, 0.0,
+	0.0, 0.0, 0.0, 1.0,
+}
+
+// Translate the object
+T1 := matrix[4, 4]f32{
+	1.0, 0.0, 0.0, 0.5,
+	0.0, 1.0, 0.0, 0.0,
+	0.0, 0.0, 1.0, 0.0,
+	0.0, 0.0, 0.0, 1.0,
+}
 
 vertex_stride: u64 = 6
 depth_texture_format: wgpu.TextureFormat = .Depth24Plus
@@ -289,7 +307,6 @@ run :: proc() {
 		state.uniforms_data.time = f32(now) / 1_000_000_000
 		last = now
 
-
 		flags := sdl3.GetWindowFlags(state.window)
 		if .MINIMIZED in flags {
 			_ = sdl3.WaitEvent(nil)
@@ -390,6 +407,12 @@ run :: proc() {
 			0,
 			wgpu.BufferGetSize(state.index_buffer),
 		)
+
+		angle1 := state.uniforms_data.time
+		R1 := linalg.matrix4_rotate(angle1, [3]f32{0.0, 0.0, 1.0})
+		state.uniforms_data.modelMatrx = R1 * T1 * S
+
+
 		wgpu.QueueWriteBuffer(
 			state.queue,
 			state.uniform_buffer,
@@ -408,9 +431,6 @@ run :: proc() {
 		wgpu.QueueSubmit(state.queue, {buffer})
 		wgpu.SurfacePresent(state.surface)
 	}
-}
-
-create_bind_buffers :: proc() {
 }
 
 create_buffers :: proc(point_data: []f32, index_data: []u16) {
@@ -449,10 +469,7 @@ create_buffers :: proc(point_data: []f32, index_data: []u16) {
 		uint(index_buf_desc.size),
 	)
 
-	state.uniforms_data = Uniforms {
-		time  = 0,
-		color = [4]f32{0.0, 1.0, 0.4, 1.0},
-	}
+	state.uniforms_data = initial_uniforms()
 	wgpu.QueueWriteBuffer(
 		state.queue,
 		state.uniform_buffer,
@@ -639,4 +656,56 @@ create_depth_texture_view :: proc() {
 			format = depth_texture_format,
 		},
 	)
+}
+
+initial_uniforms :: proc() -> Uniforms {
+
+	focalPoint := [3]f32{0.0, 0.0, -2.0}
+	T2 := matrix[4, 4]f32{
+		1.0, 0.0, 0.0, -focalPoint[0],
+		0.0, 1.0, 0.0, -focalPoint[1],
+		0.0, 0.0, 1.0, -focalPoint[2],
+		0.0, 0.0, 0.0, 1.0,
+	}
+
+	angle1: f32 = 2.0
+	c1 := math.cos(angle1)
+	s1 := math.cos(angle1)
+	R1 := matrix[4, 4]f32{
+		c1, s1, 0.0, 0.0,
+		-s1, c1, 0.0, 0.0,
+		0.0, 0.0, 1.0, 0.0,
+		0.0, 0.0, 0.0, 1.0,
+	}
+
+	angle2: f32 = 3.0 * math.PI / 4.0
+	c2 := math.cos(angle2)
+	s2 := math.sin(angle2)
+	R2 := matrix[4, 4]f32{
+		1.0, 0.0, 0.0, 0.0,
+		0.0, c2, s2, 0.0,
+		0.0, -s2, c2, 0.0,
+		0.0, 0.0, 0.0, 1.0,
+	}
+
+	ratio: f32 = 640.0 / 480.0
+	focalLength: f32 = 2.0
+	near: f32 = 0.01
+	far: f32 = 100
+	divider: f32 = 1 / (focalLength * (far - near))
+
+	projection_matrix := matrix[4, 4]f32{
+		1.0, 0.0, 0.0, 0.0,
+		0.0, ratio, 0.0, 0.0,
+		0.0, 0.0, far * divider, -far * near * divider,
+		0.0, 0.0, 1.0 / focalLength, 0.0,
+	}
+
+	return {
+		modelMatrx = R1 * T1 * S,
+		viewMatrix = T2 * R2,
+		projectionMatrix = projection_matrix,
+		time = 0,
+		color = [4]f32{0.0, 1.0, 0.4, 1.0},
+	}
 }
