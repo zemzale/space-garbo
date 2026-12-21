@@ -1,5 +1,6 @@
 package main
 
+import "./obj"
 import "base:runtime"
 import "core:fmt"
 import "core:math"
@@ -63,9 +64,8 @@ state: struct {
 	pipeline:           wgpu.RenderPipeline,
 	surface_format:     wgpu.TextureFormat,
 	alpha_mode:         wgpu.CompositeAlphaMode,
-	point_buffer:       wgpu.Buffer,
+	vertex_buffer:      wgpu.Buffer,
 	index_count:        u32,
-	index_buffer:       wgpu.Buffer,
 	uniform_buffer:     wgpu.Buffer,
 	uniforms_data:      Uniforms,
 	bind_group_layout:  wgpu.BindGroupLayout,
@@ -101,12 +101,12 @@ main :: proc() {
 
 	check_supported_limits()
 	configure_surface()
-	point_data, index_data, err := load_geometry("./resources/pyramid.txt")
+	vertex_data, err := load_geometry_from_obj("./resources/mammoth.obj")
 	if err != nil {
 		fmt.printf("failed to load geometry data : %s \n", err)
 		return
 	}
-	create_buffers(point_data, index_data)
+	create_buffers(vertex_data)
 	create_depth_texture()
 	create_depth_texture_view()
 	configure_pipeline()
@@ -194,6 +194,7 @@ configure_surface :: proc() {
 
 Error :: union {
 	os.Error,
+	obj.Error,
 	string,
 }
 
@@ -409,22 +410,14 @@ run :: proc() {
 		wgpu.RenderPassEncoderSetVertexBuffer(
 			render_pass,
 			0,
-			state.point_buffer,
+			state.vertex_buffer,
 			0,
-			wgpu.BufferGetSize(state.point_buffer),
-		)
-		wgpu.RenderPassEncoderSetIndexBuffer(
-			render_pass,
-			state.index_buffer,
-			.Uint16,
-			0,
-			wgpu.BufferGetSize(state.index_buffer),
+			wgpu.BufferGetSize(state.vertex_buffer),
 		)
 
 		angle1 := state.uniforms_data.time
 		R1 := linalg.matrix4_rotate(angle1, [3]f32{0.0, 0.0, 1.0})
 		state.uniforms_data.modelMatrx = R1 * T1 * S
-
 
 		wgpu.QueueWriteBuffer(
 			state.queue,
@@ -435,7 +428,7 @@ run :: proc() {
 		)
 
 		wgpu.RenderPassEncoderSetBindGroup(render_pass, 0, state.bind_group)
-		wgpu.RenderPassEncoderDrawIndexed(render_pass, state.index_count, 1, 0, 0, 0)
+		wgpu.RenderPassEncoderDraw(render_pass, state.index_count, 1, 0, 0)
 		wgpu.RenderPassEncoderEnd(render_pass)
 
 		buffer := wgpu.CommandEncoderFinish(encoder, nil)
@@ -446,40 +439,27 @@ run :: proc() {
 	}
 }
 
-create_buffers :: proc(point_data: []f32, index_data: []u16) {
+create_buffers :: proc(vertex_data: []VertexAttributes) {
+	state.index_count = auto_cast len(vertex_data)
 
-	state.index_count = u32(len(index_data))
-
-	point_buf_desc := wgpu.BufferDescriptor {
-		size  = u64(slice.size(point_data)),
+	vertex_buf_desc := wgpu.BufferDescriptor {
+		size  = u64(slice.size(vertex_data)),
 		usage = {.CopyDst, .Vertex},
-	}
-	index_buf_desc := wgpu.BufferDescriptor {
-		size  = u64(slice.size(index_data)) * size_of(u16),
-		usage = {.CopyDst, .Index},
 	}
 	unifor_buf_desc := wgpu.BufferDescriptor {
 		size  = size_of(Uniforms),
 		usage = {.CopyDst, .Uniform},
 	}
 
-	state.point_buffer = wgpu.DeviceCreateBuffer(state.device, &point_buf_desc)
-	state.index_buffer = wgpu.DeviceCreateBuffer(state.device, &index_buf_desc)
+	state.vertex_buffer = wgpu.DeviceCreateBuffer(state.device, &vertex_buf_desc)
 	state.uniform_buffer = wgpu.DeviceCreateBuffer(state.device, &unifor_buf_desc)
 
 	wgpu.QueueWriteBuffer(
 		state.queue,
-		state.point_buffer,
+		state.vertex_buffer,
 		0,
-		raw_data(point_data),
-		uint(point_buf_desc.size),
-	)
-	wgpu.QueueWriteBuffer(
-		state.queue,
-		state.index_buffer,
-		0,
-		raw_data(index_data),
-		uint(index_buf_desc.size),
+		raw_data(vertex_data),
+		uint(vertex_buf_desc.size),
 	)
 
 	state.uniforms_data = initial_uniforms()
@@ -501,8 +481,7 @@ finish :: proc() {
 	wgpu.BindGroupLayoutRelease(state.bind_group_layout)
 	wgpu.BindGroupRelease(state.bind_group)
 	wgpu.BufferRelease(state.uniform_buffer)
-	wgpu.BufferRelease(state.point_buffer)
-	wgpu.BufferRelease(state.index_buffer)
+	wgpu.BufferRelease(state.vertex_buffer)
 	wgpu.RenderPipelineRelease(state.pipeline)
 	wgpu.PipelineLayoutRelease(state.pipeline_layout)
 	wgpu.QueueRelease(state.queue)
@@ -619,6 +598,34 @@ load_geometry :: proc(
 	return points[:], indicies[:], nil
 }
 
+load_geometry_from_obj :: proc(path: string) -> ([]VertexAttributes, Error) {
+	model, err := obj.load_obj(path)
+	if err != nil {
+		return nil, err
+	}
+	defer obj.destroy(&model)
+
+	first_shape := model.shapes[0]
+
+	indicie_count := len(first_shape.mesh.indices)
+
+	vertex_data := make([]VertexAttributes, indicie_count)
+
+	for i in 0 ..< indicie_count {
+		idx := first_shape.mesh.indices[i]
+
+		pos := model.attrib.vertices[idx.vertex_index]
+		normal := model.attrib.normals[idx.normal_index]
+
+		vertex_data[i].position = {pos.x, -pos.z, pos.y}
+		vertex_data[i].normal = {normal.x, -normal.z, normal.y}
+		vertex_data[i].color = model.attrib.colors[idx.vertex_index]
+	}
+
+
+	return vertex_data, nil
+}
+
 load_shader_module :: proc(
 	device: wgpu.Device,
 	path: string,
@@ -673,7 +680,7 @@ create_depth_texture_view :: proc() {
 
 initial_uniforms :: proc() -> Uniforms {
 
-	focalPoint := [3]f32{0.0, 0.0, -2.0}
+	focalPoint := [3]f32{0.0, 0.0, -1.0}
 	T2 := matrix[4, 4]f32{
 		1.0, 0.0, 0.0, -focalPoint[0],
 		0.0, 1.0, 0.0, -focalPoint[1],
